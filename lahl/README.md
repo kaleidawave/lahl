@@ -2,12 +2,12 @@
 
 [![crates.io badge](https://img.shields.io/crates/v/lahl)](https://crates.io/crates/lahl)
 [![docs.rs badge](https://img.shields.io/docsrs/lahl)](https://docs.rs/syraise/latest/lahl/)
-[![compiler-club](https://f005.backblazeb2.com/file/6948446f806c172a098591088e0715b8258b380b/cc-discord-badge.png)](https://kaleidawave-public-pages.val.run/r/cc-discord)
+[![compiler-club](https://f005.backblazeb2.com/file/6948446f806c172a098591088e0715b8258b380b/join-compiler-club.svg)](https://projectsprojectsprojects.xyz/kaleidawave/r/join-cc)
 
 Features
 
 - derive macro
-- depends on [syraise](https://crates.io/crates/syraise) (no syn)
+- depends on [syraise](https://crates.io/crates/syraise) (no [syn](https://crates.io/crates/syn))
 
 ## Benefits
 
@@ -28,10 +28,10 @@ Features
 |crate|`clap`|`argh`|`lahl`|
 |---|---|---|---|
 |derive API|✓|✓|✓|c
-|`#[default]`|✓|✓|❌|
-|dependencies|syn|syn|syraise|
+|`#[default]`|✓|✓|⛌|
+|dependencies|[syn](https://crates.io/crates/syn)|[syn](https://crates.io/crates/syn)|[syraise](https://crates.io/crates/syraise)|
 |doc-comment|✓|✓|✓|
-|differentiation between <br>command or subcommands|✓|✓|❌|
+|differentiation between <br>command or subcommands|✓|✓|⛌|
 
 ## Derive
 

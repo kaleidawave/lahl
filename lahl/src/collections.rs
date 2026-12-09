@@ -79,6 +79,7 @@ impl<C: CollectionConfiguration> FromArgs for Collection<C> {
 			// }
 		}
 		if members.is_empty() && !C::ALLOW_EMPTY {
+			// self.location = Some(Self::information());
 			Err(BaseError::MissingValue)
 		} else {
 			Ok(Self(members, Default::default()))
@@ -89,6 +90,7 @@ impl<C: CollectionConfiguration> FromArgs for Collection<C> {
 		if C::ALLOW_EMPTY {
 			Ok(Self(Vec::new(), Default::default()))
 		} else {
+			// self.location = Some(Self::information());
 			Err(BaseError::MissingValue)
 		}
 	}
@@ -106,5 +108,31 @@ impl<C: CollectionConfiguration> FromArgs for Collection<C> {
 		} else {
 			if C::ALLOW_EMPTY { Err(BaseError::MissingValue) } else { Ok(()) }
 		}
+	}
+}
+
+#[derive(Debug)]
+pub struct Pairings(pub Vec<(String, String)>);
+
+impl FromArgs for Pairings {
+	fn information() -> Parameter<'static> {
+		Parameter::Unit
+	}
+
+	fn elided() -> Result<Self, BaseError> {
+		Ok(Self(Vec::new()))
+	}
+
+	fn from_args_instep(args: &mut Arguments) -> Result<Self, BaseError> {
+		let key = args.next_arg::<Self>()?;
+		let value = args.next_arg::<Self>()?;
+		Ok(Self(vec![(key, value)]))
+	}
+
+	fn append(&mut self, args: &mut Arguments) -> Result<(), BaseError> {
+		let key = args.next_arg::<Self>()?;
+		let value = args.next_arg::<Self>()?;
+		self.0.push((key, value));
+		Ok(())
 	}
 }

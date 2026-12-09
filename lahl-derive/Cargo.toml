@@ -10,6 +10,9 @@ edition = "2024"
 proc-macro = true
 path = "macro.rs"
 
+[lints]
+workspace = true
+
 [dependencies]
 proc-macro2 = "1.0.106"
 syraise = "0.1.0"
