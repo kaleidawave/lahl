@@ -1,6 +1,8 @@
 use crate::{Branch, NameDescription, Parameter};
 
-const SPACES: &str = "                   ";
+pub fn pad_whitespace(a: usize) -> Option<&'static str> {
+	[b' '; 64].get(..a).map(|slice| str::from_utf8(slice).unwrap())
+}
 
 // TODO use `Write` trait
 pub fn print_information(parameter: Parameter<'_>) {
@@ -14,14 +16,14 @@ fn write_parameter(parameter: Parameter, depth: usize) {
 		Parameter::Group { name, unnamed, named } => {
 			let mut depth = depth;
 			if let Some(NameDescription { name, description }) = name {
-				let indent = &SPACES[..indent_width];
+				let indent = pad_whitespace(indent_width).unwrap_or_default();
 				eprintln!("{indent}{name} \u{1b}[2m{description}\u{1b}[0m");
 				eprintln!();
 				depth = depth + 1;
 			}
 			// let has_unnamed = !unnamed.is_empty();
 			for unnamed in unnamed {
-				let indent = &SPACES[..indent_width];
+				let indent = pad_whitespace(indent_width).unwrap_or_default();
 				eprint!("{indent}");
 				write_parameter(unnamed, depth);
 				eprintln!();
@@ -33,8 +35,8 @@ fn write_parameter(parameter: Parameter, depth: usize) {
 			for named in named {
 				let name = named.key;
 				let description = named.description;
-				let indent = &SPACES[..indent_width];
-				let spacing = &SPACES[..max_key - name.len()];
+				let indent = pad_whitespace(indent_width).unwrap_or_default();
+				let spacing = pad_whitespace(max_key - name.len()).unwrap_or_default();
 				eprint!(
 					"{indent}\u{1b}[33m--{name}\u{1b}[0m{spacing} \u{1b}[2m{description}\u{1b}[0m "
 				);
@@ -43,7 +45,7 @@ fn write_parameter(parameter: Parameter, depth: usize) {
 			}
 		}
 		Parameter::Switch { name, branches } => {
-			let indent = &SPACES[..indent_width];
+			let indent = pad_whitespace(indent_width).unwrap_or_default();
 			if let Some(NameDescription { name, description }) = name {
 				eprintln!("{indent}\u{1b}[31m{name}\u{1b}[0m \u{1b}[2m{description}\u{1b}[0m\n ");
 			}
@@ -51,8 +53,8 @@ fn write_parameter(parameter: Parameter, depth: usize) {
 			let max_key = branches.iter().map(|item| item.key.len()).max().unwrap_or_default();
 			for branch in branches {
 				let Branch { key, aliases: _, description, result } = branch;
-				let indent = &SPACES[..indent_width + 2];
-				let spacing = &SPACES[..max_key - key.len()];
+				let indent = pad_whitespace(indent_width + 2).unwrap_or_default();
+				let spacing = pad_whitespace(max_key - key.len()).unwrap_or_default();
 				eprintln!(
 					"{indent}\u{1b}[34m{key}\u{1b}[0m{spacing} \u{1b}[2m{description}\u{1b}[0m "
 				);
