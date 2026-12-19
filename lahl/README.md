@@ -30,14 +30,16 @@ Features
 |derive API|✓|✓|✓|c
 |`#[default]`|✓|✓|⛌|
 |dependencies|[syn](https://crates.io/crates/syn)|[syn](https://crates.io/crates/syn)|[syraise](https://crates.io/crates/syraise)|
-|doc-comment|✓|✓|✓|
-|differentiation between <br>command or subcommands|✓|✓|⛌|
+|uses doc-comment for information|✓|✓|✓|
+|requires differentiation for <br>commands and subcommands|✓|✓|⛌|
 
-## Derive
+## Documentation
 
 ### Structures
 
-#### Unit structs
+#### Structs
+
+Unit
 
 ```rust
 use lahl::FromArgs;
@@ -49,7 +51,7 @@ let result = UnitStruct::from_vec(vec![]);
 assert_eq!(result, Ok(UnitStruct));
 ```
 
-#### Unnamed
+Unnamed
 
 ```rust
 use lahl::FromArgs;
@@ -61,7 +63,7 @@ let result = UnnamedField::from_vec(vec!["hi"]);
 assert_eq!(result, Ok(UnnamedField("hi".to_owned())));
 ```
 
-#### Named
+Named
 
 ```rust
 use lahl::FromArgs;
@@ -75,9 +77,30 @@ struct NamedFields {
 let result = NamedFields::from_vec(vec!["--a", "hi", "--b", "67"]);
 assert_eq!(result, Ok(NamedFields { a: "hi".to_owned(), b: 67 }));
 
+// Argument order does not matter
 let result = NamedFields::from_vec(vec!["--b", "67", "--a", "hi"]);
 assert_eq!(result, Ok(NamedFields { a: "hi".to_owned(), b: 67 }));
 ```
+
+Named can have act as unnamed fields with `#[lahl(positional)]`. They parse in order and do not require the flag.
+
+```rust
+use lahl::FromArgs;
+
+#[derive(FromArgs, PartialEq, Debug)]
+struct Positional {
+	#[lahl(positional)]
+	a: String,
+	b: Option<usize>,
+}
+
+let result = Positional::from_vec(vec!["hi", "--b", "67"]);
+assert_eq!(result, Ok(Positional { a: "hi".to_owned(), b: Some(67) }));
+```
+
+> This could be done with `struct Inner { b: Option<String> }; Positional(String, Inner)`. But this provides an ease of use API.
+>
+> See more attributes below
 
 #### Enums
 
@@ -99,7 +122,7 @@ let result = Command::from_vec(vec!["change-directory"]);
 assert_eq!(result, Ok(Command::ChangeDirectory));
 ```
 
-#### Enum variant with named variant
+with fields
 
 ```rust
 use lahl::FromArgs;
@@ -122,7 +145,9 @@ let result = MixedEnum::from_vec(vec!["change-directory", "--to", "test"]);
 assert_eq!(result, Ok(MixedEnum::ChangeDirectory { to: PathBuf::from("test") }));
 ```
 
-#### Named with optional fields
+### Types
+
+#### Use `Option` and `bool` for optional fields
 
 > Optional-ness is defined based on traits (so semantic over syntactic)
 
@@ -153,7 +178,7 @@ assert_eq!(result, Ok(NamedWithOptionalFields {
 
 #### Nesting
 
-> Optional-ness is defined based on traits (so semantic over syntactic)
+As each field is based on `FromArgs`, types can be nested
 
 ```rust
 use lahl::FromArgs;
@@ -214,69 +239,6 @@ let result = NamedWithOptionalFields::from_vec(vec!["--optional-value=hi"]);
 assert_eq!(result, Ok(NamedWithOptionalFields { 
 	optional_value: Some("hi".into()), optional_flag: false 
 }));
-```
-
-### Errors
-
-#### Missing
-
-```rust
-use lahl::FromArgs;
-
-#[derive(FromArgs, PartialEq, Debug)]
-enum Command {
-	List,
-	ChangeDirectory,
-}
-
-let result = Command::from_vec(vec!["missing"]);
-assert!(result.is_err());
-
-let result = Command::from_vec(vec![]);
-assert!(result.is_err());
-```
-
-#### Duplicate
-
-```rust
-use lahl::FromArgs;
-
-#[derive(FromArgs, PartialEq, Debug)]
-struct Command {
-	flag: Option<String>
-}
-
-let result = Command::from_vec(vec![]);
-assert!(result.is_ok());
-
-let result = Command::from_vec(vec!["--flag", "abc"]);
-assert!(result.is_ok());
-
-let result = Command::from_vec(vec!["--flag", "abc", "--flag", "abc"]);
-assert!(result.is_err());
-```
-
-### Attributes
-
-#### Positional in named
-
-> This can be `Args(String, *struct Flag { flag: bool }*)`, but this provides an easy escape hatch
-
-```rust
-use lahl::FromArgs;
-
-#[derive(FromArgs, PartialEq, Debug)]
-struct WithPositional {
-	#[lahl(positional)]
-	owned: String,
-	flag: bool,
-}
-
-let result = WithPositional::from_vec(vec!["hi"]);
-assert_eq!(result, Ok(WithPositional { owned: "hi".to_owned(), flag: false }));
-
-let result = WithPositional::from_vec(vec!["hi", "--flag"]);
-assert_eq!(result, Ok(WithPositional { owned: "hi".to_owned(), flag: true }));
 ```
 
 #### `#[lahl(fall_through)]` means gives a default for unmatched
@@ -362,58 +324,36 @@ assert_eq!(
 
 ### Collections
 
-#### Bucket
+#### Vector
 
 Collects all string arguments upto `-` based arguments
 
 ```rust
 use lahl::FromArgs;
 
-let result = lahl::Bucket::from_vec(vec!["a", "b", "c"]);
+let result = Vec::from_vec(vec!["a", "b", "c"]);
 assert_eq!(
 	result, 
 	Ok(
-		lahl::collections::Collection(
-			vec!["a".to_owned(), "b".to_owned(), "c".to_owned()],
-			Default::default()
-		)
+		vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]
 	)
 );
 ```
 
-#### Bucket in struct?
-
-```rust
-use lahl::FromArgs;
-
-#[derive(FromArgs, Debug, PartialEq)]
-struct Options {
-	options: lahl::Bucket
-}
-
-let result = Options::from_vec(vec!["--options", "a", "b", "c"]);
-assert_eq!(result, Ok(Options {
-	options: lahl::collections::Collection(
-		vec!["a".to_owned(), "b".to_owned(), "c".to_owned()],
-		Default::default()
-	)
-}));
-```
-
-#### By multiple flags
+#### Vector from multiple flags
 
 ```rust
 use lahl::FromArgs;
 
 #[derive(FromArgs, PartialEq, Debug)]
 struct Command {
-	value: lahl::Bucket
+	value: Vec<String>
 }
 
 let result = Command::from_vec(vec!["--value", "abc"]);
-assert_eq!(result.unwrap().value.0, vec!["abc".to_owned()]);
+assert_eq!(result.unwrap().value, vec!["abc".to_owned()]);
 let result = Command::from_vec(vec!["--value", "abc", "--value", "123"]);
-assert_eq!(result.unwrap().value.0, vec!["abc".to_owned(), "123".to_owned()]);
+assert_eq!(result.unwrap().value, vec!["abc".to_owned(), "123".to_owned()]);
 ```
 
 #### Comma-seperated
@@ -421,21 +361,35 @@ assert_eq!(result.unwrap().value.0, vec!["abc".to_owned(), "123".to_owned()]);
 ```rust
 use lahl::FromArgs;
 
-let result = lahl::Bucket::from_vec(vec!["a", ",", "b", ",", "c"]);
+let result = Vec::<String>::from_vec(vec!["a", ",", "b", ",", "c"]);
 assert_eq!(
 	result,
 	Ok(
-		lahl::collections::Collection(
-			vec!["a".to_owned(), "b".to_owned(), "c".to_owned()],
-			Default::default()
-		)
+		vec!["a".to_owned(), "b".to_owned(), "c".to_owned()],
 	)
 );
 ```
 
-> Used in `cargo`
+> Used for `cargo` feature selection
 
-### Collect all
+#### `eat`
+
+```rust
+use lahl::FromArgs;
+
+#[derive(FromArgs, Debug, PartialEq)]
+struct Options {
+	#[lahl(eat)]
+	options: Vec<String>
+}
+
+let result = Options::from_vec(vec!["--options", "a", "b", "c"]);
+assert_eq!(result, Ok(Options {
+	options: vec!["a".to_owned(), "b".to_owned(), "c".to_owned()],
+}));
+```
+
+### `unknown_or_after_dash_dash`
 
 ```rust
 use lahl::FromArgs;
@@ -444,33 +398,25 @@ use lahl::FromArgs;
 struct X {
 	a: Option<String>,
 	#[lahl(unknown_or_after_dash_dash)]
-	collect: Option<lahl::collections::TrailingArguments>
+	collect: Vec<String>
 }
 
 let result = X::from_vec(vec!["--a", "b", "asdsasd"]);
 assert_eq!(result, Ok(X {
 	a: Some("b".to_owned()),
-	collect: Some(
-		lahl::collections::Collection(
-			vec!["asdsasd".to_owned()],
-			Default::default()
-		)
-	)
+	collect: vec!["asdsasd".to_owned()],
 }));
 
 let result = X::from_vec(vec!["--", "--a", "b", "asdsasd"]);
-assert_eq!(result, Ok(X {
-	a: None,
-	collect: Some(
-		lahl::collections::Collection(
-			vec!["--a".to_owned(), "b".to_owned(), "asdsasd".to_owned()],
-			Default::default()
-		)
-	)
+assert_eq!(result, Ok(X { 
+	a: None, 
+	collect: vec!["--a".to_owned(), "b".to_owned(), "asdsasd".to_owned()] 
 }));
 ```
 
 ### Aliases / shorthand for struct fields
+
+Note these are fully-formed, they require `-`
 
 ```rust
 use lahl::FromArgs;
@@ -514,7 +460,7 @@ let result = X::from_vec(vec!["c"]);
 assert_eq!(result, Ok(X::A));
 ```
 
-### Types
+### More types
 
 #### `()` type
 
@@ -530,16 +476,10 @@ struct X {
 }
 
 let result = X::from_vec(vec!["--a", "b"]);
-assert_eq!(result, Ok(X {
-	a: Some("b".to_owned()),
-	collect: ()
-}));
+assert_eq!(result, Ok(X { a: Some("b".to_owned()), collect: () }));
 
 let result = X::from_vec(vec![]);
-assert_eq!(result, Ok(X {
-	a: None,
-	collect: ()
-}));
+assert_eq!(result, Ok(X { a: None, collect: () }));
 ```
 
 #### `Parseable`
@@ -577,9 +517,9 @@ assert_eq!(result, Ok(X {
 }));
 ```
 
-#### More
+#### More definitions
 
-#### `r#` keywords
+#### Raw keywords
 
 ```rust
 use lahl::FromArgs;
@@ -591,4 +531,44 @@ struct X {
 
 let result = X::from_vec(vec!["--loop"]);
 assert_eq!(result, Ok(X { r#loop: true, }));
+```
+
+### Errors
+
+#### Missing
+
+```rust
+use lahl::FromArgs;
+
+#[derive(FromArgs, PartialEq, Debug)]
+enum Command {
+	List,
+	ChangeDirectory,
+}
+
+let result = Command::from_vec(vec!["missing"]);
+assert!(result.is_err());
+
+let result = Command::from_vec(vec![]);
+assert!(result.is_err());
+```
+
+#### Duplicate
+
+```rust
+use lahl::FromArgs;
+
+#[derive(FromArgs, PartialEq, Debug)]
+struct Command {
+	flag: Option<String>
+}
+
+let result = Command::from_vec(vec![]);
+assert!(result.is_ok());
+
+let result = Command::from_vec(vec!["--flag", "abc"]);
+assert!(result.is_ok());
+
+let result = Command::from_vec(vec!["--flag", "abc", "--flag", "abc"]);
+assert!(result.is_err());
 ```

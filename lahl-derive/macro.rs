@@ -6,7 +6,9 @@ use syraise::{Fields, Item, Publicity, emit::compile_error};
 
 #[proc_macro_derive(FromArgs, attributes(lahl))]
 pub fn derive_from_args(input: TokenStream) -> TokenStream {
-	let input = syraise::parse_item(input.into()).unwrap();
+	let Ok(input) = syraise::parse_item(input.into()) else {
+		return compile_error("invalid item").into();
+	};
 
 	match input {
 		Item::Enum(r#enum) => {
@@ -66,10 +68,7 @@ pub fn derive_from_args(input: TokenStream) -> TokenStream {
 				let flags = Flags::from_attributes(&variant.0.attributes);
 				if flags.fall_through {
 					seen_fall_through = true;
-					let _ = write!(
-						&mut branch_logic,
-						"_ => {{ if let Some(arg) = arg {{ args.reject(arg); }} {parse_logic} }}"
-					);
+					let _ = write!(&mut branch_logic, "_ => {{ {parse_logic} }}");
 				} else {
 					let mut match_equal = format!("\"{key}\"");
 					for alias in &flags.aliases {
@@ -152,7 +151,7 @@ pub fn derive_from_args(input: TokenStream) -> TokenStream {
 				// eprintln!("{ok}");
 				ok
 			} else {
-				panic!("bad output {out}");
+				return compile_error(&format!("bad output {out}")).into();
 			}
 		}
 	}
@@ -162,14 +161,15 @@ fn extract_doc(attributes: &[syraise::Attribute]) -> String {
 	let mut buf = String::new();
 	for attribute in attributes {
 		if attribute.path == "doc" {
-			let (_, value) = &attribute.value.as_ref().unwrap();
-			let value = value.to_string();
-			if let Some(before) = value.strip_prefix('"')
-				&& let Some(after) = before.strip_suffix('"')
-			{
-				buf.push_str(after.trim());
-			} else {
-				unreachable!("{value}");
+			if let Some((_, value)) = attribute.value.as_ref() {
+				let value = value.to_string();
+				if let Some(before) = value.strip_prefix('"')
+					&& let Some(after) = before.strip_suffix('"')
+				{
+					buf.push_str(after.trim());
+				} else {
+					unreachable!("{value}");
+				}
 			}
 		}
 	}
@@ -184,6 +184,7 @@ struct Flags {
 	pub positional: bool,
 	pub unknown_or_after_dash_dash: bool,
 	pub aliases: Vec<String>,
+	pub eat: Option<String>,
 }
 
 impl Flags {
@@ -191,13 +192,20 @@ impl Flags {
 		let mut flags = Flags::default();
 		for attribute in attributes {
 			if attribute.path == "lahl" {
-				let value = attribute.value.as_ref().unwrap().1.clone();
+				let Some((_, ref value)) = attribute.value else {
+					eprintln!("No value on #[lahl]");
+					continue;
+				};
+				let value = value.clone();
 				let mut tokens = value.into_iter();
 				let Some(proc_macro2::TokenTree::Ident(initial)) = tokens.next() else {
 					panic!();
 				};
 				let initial = initial.to_string();
 				match initial.as_str() {
+					"eat" => {
+						flags.eat = Some("*".to_owned());
+					}
 					"group" => {
 						flags.group = true;
 					}
@@ -339,9 +347,10 @@ impl FieldsOut {
 							if flags.positional {
 								let prefix = if flags.literal { "" } else { "--" };
 								let name = to_kebab_case(&field.name);
+								// TODO unreachable might be reachable
 								let handle_result = "match result {
 									Ok(()) => {}
-									Err(::lahl::PartialSetError::Unknown(_name)) => { unreachable!(); }
+									Err(::lahl::PartialSetError::Unknown) => { unreachable!(); }
 									Err(::lahl::PartialSetError::Inner(base)) => { return Err(base); }
 								}";
 								let _ = writeln!(
@@ -354,33 +363,27 @@ impl FieldsOut {
 							}
 						}
 
-						// unknown_or_after_dash_dash_field_name
-						let extract_key = "let key = match key {
-							::lahl::ValueOrHelp::Value(key) => key,
-							::lahl::ValueOrHelp::Help => { return Err(::lahl::BaseError::Help); }
-						}";
+						// TODO could this be in partial?
 						let consumer = if let Some(field) = unknown_or_after_dash_dash_field_name {
-							// `::lahl::collect(&mut partial.{field}, args); break;`
+							// TODO also eat here?
 							format!(
-								"if let \"--\" = key.as_str() {{
-								::lahl::FromArgs::append(&mut partial.{field}, args)?;
-								continue;
-							}}"
+								"if let Some(\"--\") = args.key() {{
+									::lahl::eat_key_set_forever(&mut partial.{field}, args)?;
+									continue;
+								}}"
 							)
 						} else {
 							String::new()
 						};
-						let set_partial =
-							"let result = ::lahl::Partial::set(&mut partial, &key, args);";
+						let set_partial = "let result = ::lahl::Partial::set_use_arguments_key(&mut partial, args);";
 						let handle_result = "match result {
 							Ok(()) => {}
-							Err(::lahl::PartialSetError::Unknown(name)) => { args.reject(name); break; }
+							Err(::lahl::PartialSetError::Unknown) => { break; }
 							Err(::lahl::PartialSetError::Inner(base)) => { return Err(base); }
 						}";
 						let _ = writeln!(
 							&mut inner,
-							"while let Some(key) = args.key::<Self>() {{
-								{extract_key};
+							"while args.key().is_some() {{
 								{consumer}
 								{set_partial}
 								{handle_result}
@@ -527,11 +530,14 @@ mod partial {
 
 		let publicity = constructor.publicity();
 		let mut def_buf = format!("{publicity} struct Partial{parent}{name} {{\n");
-		let mut match_buf = format!("match key {{\n");
+		// TODO `.unwrap_or_default()` temp
+		let mut match_buf = format!("match args.key().unwrap_or_default() {{\n");
 		let mut init_buf = format!("Partial{parent}{name} {{\n");
 		let mut finish_buf = format!("Ok({full_constructor} {{\n");
+		// any groups
+		let mut group_buf = String::new();
 
-		let mut options = String::new();
+		// For tracking the `key =>` case
 		let mut seen_unknown_or_after_dash_dash: bool = false;
 
 		for field in fields {
@@ -540,12 +546,18 @@ mod partial {
 			// nested here
 			if flags.group {
 				let _ = writeln!(&mut def_buf, "{name}: <{type} as ::lahl::Formable>::Partial,", name = field.name, type = field.r#type.0);
-				let _ = writeln!(&mut init_buf, "{name}: <{type} as ::lahl::Formable>::new(),", name = field.name, type = field.r#type.0);
+				let _ = writeln!(&mut init_buf, "{name}: <{type} as ::lahl::Formable>::Partial::new(),", name = field.name, type = field.r#type.0);
+				// "arg if <{type} as ::lahl::Formable>::will_eat(&arg) => {{  }},",
+				// Err(::lahl::PartialSetError(err)) => {{ return Err(err); }}
 				let _ = writeln!(
-					&mut match_buf,
-					"arg if <{type} as ::lahl::Formable>::will_eat(&arg) => {{ ::lahl::Partial::set(&mut self.{name}, key, args) }},",
-					name=field.name,
-					type = field.r#type.to_string()
+					&mut group_buf,
+					"let out = ::lahl::Partial::set_use_arguments_key(&mut self.{name}, args);
+					 match out {{
+						Ok(()) => {{ return Ok(()); }}
+						Err(::lahl::PartialSetError::Unknown) => {{ }}
+						Err(err) => {{ return Err(err); }}
+					 }}",
+					name = field.name,
 				);
 
 				let _ =
@@ -553,45 +565,46 @@ mod partial {
 			} else {
 				let _ = writeln!(&mut def_buf, "{name}: Option<{type}>,", name=field.name, type=field.r#type.0);
 				let _ = writeln!(&mut init_buf, "{name}: None,", name = field.name);
+				let inner = if let Some(filter) = flags.eat {
+					match filter.as_str() {
+						"*" => {
+							format_args!(
+								"lahl::eat_key_set_forever(&mut self.{name}, args); Ok(())",
+								name = field.name
+							)
+						}
+						filter => {
+							panic!("unknown {filter:?}");
+						}
+					}
+				} else {
+					// TODO map_err
+					format_args!(
+						"lahl::eat_key_set(&mut self.{name}, args)?; Ok(())",
+						name = field.name
+					)
+				};
 				if flags.unknown_or_after_dash_dash {
 					seen_unknown_or_after_dash_dash = true;
-					// Could be append always...
-					// if !::std::ptr::eq(::lahl::EMPTY, key) {{ args.reject(key.to_owned()); }}
+					// TODO debating whether forever
 					let _ = writeln!(
 						&mut match_buf,
-						"key => {{
-							args.reject(key.to_owned());
-							if let Some(ref mut value) = self.{name} {{ ::lahl::FromArgs::append(value, args)?; Ok(()) }}
-							else {{ self.{name} = Some(::lahl::FromArgs::from_args_instep(args)?); Ok(()) }}
-						}},",
+						"key => {{ lahl::eat_unknown(&mut self.{name}, args)?; Ok(()) }},",
 						name = field.name
 					);
 				} else {
 					let prefix = if flags.literal { "" } else { "--" };
-					let mut match_equal = format!("\"{prefix}{match_name}\"");
+					let mut match_pattern = format!("\"{prefix}{match_name}\"");
 					for alias in &flags.aliases {
-						let _ = write!(&mut match_equal, "| \"{alias}\"");
+						let _ = write!(&mut match_pattern, "| \"{alias}\"");
 					}
-					let _ = writeln!(
-						&mut match_buf,
-						"{match_equal} => {{
-							if let Some(ref mut value) = self.{name} {{
-								::lahl::FromArgs::append(value, args)?;
-							}} else {{
-								self.{name} = Some(::lahl::FromArgs::from_args_instep(args)?);
-							}}
-							Ok(())
-						}},",
-						name = field.name
-					);
-					let _ = write!(&mut options, "\"{prefix}{match_name}\",");
-					for alias in flags.aliases {
-						let _ = write!(&mut match_equal, "\"{alias}\",");
-					}
+
+					let _ = writeln!(&mut match_buf, "{match_pattern} => {{ {inner} }},");
 				}
+
 				let _ = writeln!(
 					&mut finish_buf,
-					"{name}: if let Some(value) = self.{name} {{ value }} else {{ ::lahl::FromArgs::elided()? }},",
+					"{name}: lahl::elided(self.{name})?,",
 					name = field.name
 				);
 			}
@@ -601,7 +614,7 @@ mod partial {
 			// hmm
 			let _ = writeln!(
 				&mut match_buf,
-				"key => {{ return Err(::lahl::PartialSetError::Unknown(key.to_owned())) }},"
+				"key => {{ return Err(::lahl::PartialSetError::Unknown) }},"
 			);
 		}
 
@@ -615,14 +628,14 @@ mod partial {
 			let mut buf = format!("impl ::lahl::Partial for Partial{parent}{name} {{\n");
 			let _ = writeln!(&mut buf, "  type Out = {name};", name = constructor.whole());
 			// TODO matches?
-			let _ = writeln!(
-				&mut buf,
-				"  fn will_eat(on: &str) -> bool {{ [{options}].contains(&on) }}"
-			);
+			// let _ = writeln!(
+			// 	&mut buf,
+			// 	"  fn will_eat(on: &str) -> bool {{ [{options}].contains(&on) }}"
+			// );
 			let _ = writeln!(&mut buf, "  fn new() -> Self {{ {init_buf} }}");
 			let _ = writeln!(
 				&mut buf,
-				"  fn set(&mut self, key: &str, args: &mut ::lahl::Arguments) -> Result<(), ::lahl::PartialSetError> {{ {match_buf} }}"
+				"  fn set_use_arguments_key(&mut self, args: &mut ::lahl::Arguments) -> Result<(), ::lahl::PartialSetError> {{ {group_buf} {match_buf} }}"
 			);
 			let _ = writeln!(
 				&mut buf,

@@ -1,10 +1,10 @@
 #![doc = include_str!("../README.md")]
 
-pub mod collections;
+// pub mod collections;
 pub mod extras;
 pub mod help;
 
-pub use collections::Bucket;
+// pub use collections::Bucket;
 
 pub use lahl_derive::FromArgs;
 
@@ -26,11 +26,14 @@ impl Iterator for ArgumentsSource {
 
 pub struct Arguments {
 	source: ArgumentsSource,
-	holding: Option<String>,
+	front: Option<String>,
+	#[allow(unused)]
+	origin: Option<String>,
 	/// When encountered an unknown value or `--help`. At the end if excess: print this as an unknown ?
 	pub location: Option<Parameter<'static>>,
 }
 
+#[derive(Debug)]
 pub enum ValueOrHelp {
 	Value(String),
 	Help,
@@ -40,23 +43,38 @@ impl Arguments {
 	// TODO cfg
 	pub fn args() -> Self {
 		let mut args = std::env::args();
-		let _file = args.next();
-		Self { source: ArgumentsSource::Env(args), holding: None, location: None }
-	}
-
-	pub fn reject(&mut self, value: String) {
-		if let Some(ref holding) = self.holding {
-			panic!("already holding {holding:?}");
-		}
-		self.holding = Some(value);
+		let origin = args.next();
+		let front = args.next();
+		Self { source: ArgumentsSource::Env(args), origin, front, location: None }
 	}
 
 	pub fn next(&mut self) -> Option<ValueOrHelp> {
-		self.holding
-			.take()
-			.or_else(|| self.source.next())
-			.map(|arg| if arg == "--help" { ValueOrHelp::Help } else { ValueOrHelp::Value(arg) })
+		let arg = std::mem::replace(&mut self.front, self.source.next())?;
+		Some(if arg == "--help" { ValueOrHelp::Help } else { ValueOrHelp::Value(arg) })
 	}
+
+	pub fn next_is_not(&mut self, value: &str) -> bool {
+		!self.next_is(value)
+	}
+
+	pub fn next_is(&mut self, value: &str) -> bool {
+		if let Some(ref front) = self.front { value == front } else { false }
+	}
+
+	pub fn is_empty(&self) -> bool {
+		self.front.is_none()
+	}
+
+	// pub fn is_still_incoming(&mut self) -> bool {
+	// 	if self.holding.is_some() {
+	// 		false
+	// 	} else if let Some(next) = self.source.next() {
+	// 		self.holding = Some(next);
+	// 		true
+	// 	} else {
+	// 		false
+	// 	}
+	// }
 
 	pub fn next_arg<T: FromArgs>(&mut self) -> Result<String, BaseError> {
 		match self.next() {
@@ -72,54 +90,106 @@ impl Arguments {
 		}
 	}
 
-	// WIP
-	pub fn next_arg2<T: FromArgs>(&mut self) -> Result<Option<String>, BaseError> {
-		match self.next() {
-			Some(ValueOrHelp::Value(value)) => {
-				if value.starts_with("--") {
-					self.reject(value);
-					Ok(None)
-				} else {
-					Ok(Some(value))
-				}
+	// pub fn next_key<T: FromArgs>(&mut self) -> Option<ValueOrHelp> {
+	// 	if let Some(front) = self.front.take() {
+	// 		if front == "--help" {
+	// 			self.front = self.source.next();
+	// 			Some(ValueOrHelp::Help)
+	// 		} else if let Some((key, rest)) = front.split_once('=') {
+	// 			self.front = Some(rest.to_owned());
+	// 			Some(ValueOrHelp::Value(key.to_owned()))
+	// 		} else {
+	// 			self.front = self.source.next();
+	// 			Some(ValueOrHelp::Value(front))
+	// 		}
+	// 	} else {
+	// 		None
+	// 	}
+	// }
+
+	/// Does not advance. TODO what about `--help`
+	pub fn key(&self) -> Option<&str> {
+		if let Some(ref front) = self.front {
+			if front == "--help" {
+				// TODO
+				dbg!("TODO --help");
+				Some("help")
+			} else if let Some((key, _)) = front.split_once('=') {
+				Some(key)
+			} else {
+				Some(front)
 			}
-			Some(ValueOrHelp::Help) => {
-				self.location = Some(T::information());
-				Err(BaseError::Help)
-			}
-			None => Ok(None),
+		} else {
+			None
 		}
 	}
 
-	pub fn key<T: FromArgs>(&mut self) -> Option<ValueOrHelp> {
-		let value = self.next()?;
-		match value {
-			ValueOrHelp::Value(value) => {
-				if value.starts_with('-')
-					&& let Some((before, after)) = value.split_once('=')
-				{
-					let _ = self.holding.insert(after.to_owned());
-					Some(ValueOrHelp::Value(before.to_owned()))
-				} else {
-					Some(ValueOrHelp::Value(value))
-				}
-			}
-			ValueOrHelp::Help => {
-				self.location = Some(T::information());
-				Some(ValueOrHelp::Help)
-			}
+	pub fn eat_key(&mut self) {
+		let front = self.front.take().unwrap();
+		if !front.starts_with("-") {
+			eprintln!("err, ate {front}");
 		}
-	}
-
-	// TODO cfg
-	pub fn into_vec(self) -> Vec<String> {
-		self.source.into_iter().collect()
+		if let Some((_key, value)) = front.split_once('=') {
+			self.front = Some(value.to_owned());
+		} else {
+			self.front = self.source.next();
+		}
 	}
 }
 
-// pub type Parameters<'a> = &'a [Parameter<'a>];
+// Helpers from macro generation. TODO can we merge some of these
+#[doc(hidden)]
+pub fn eat_unknown<T: FromArgs>(
+	existing: &mut Option<T>,
+	args: &mut Arguments,
+) -> Result<(), BaseError> {
+	if let Some("--") = args.key() {
+		args.eat_key();
+	}
 
-/// Also for naned fields
+	if let Some(value) = existing {
+		FromArgs::append(value, args)
+	} else {
+		*existing = Some(FromArgs::from_args_instep(args)?);
+		Ok(())
+	}
+}
+
+#[doc(hidden)]
+pub fn eat_key_set<T: FromArgs>(
+	existing: &mut Option<T>,
+	args: &mut Arguments,
+) -> Result<(), BaseError> {
+	args.eat_key();
+	if let Some(value) = existing {
+		FromArgs::append(value, args)
+	} else {
+		*existing = Some(FromArgs::from_args_instep(args)?);
+		Ok(())
+	}
+}
+
+#[doc(hidden)]
+pub fn eat_key_set_forever<T: FromArgs>(
+	existing: &mut Option<T>,
+	args: &mut Arguments,
+) -> Result<(), BaseError> {
+	// https://doc.rust-lang.org/stable/std/option/enum.Option.html#method.get_or_try_insert_with
+	eat_key_set(existing, args)?;
+	let value = existing.as_mut().unwrap();
+	while !args.is_empty() {
+		value.append(args)?;
+	}
+	Ok(())
+}
+
+// TODO args (for error) + default
+#[doc(hidden)]
+pub fn elided<T: FromArgs>(existing: Option<T>) -> Result<T, BaseError> {
+	if let Some(value) = existing { Ok(value) } else { FromArgs::elided() }
+}
+
+/// Also for named fields
 #[derive(Debug, PartialEq)]
 pub struct Branch<'a> {
 	pub key: &'a str,
@@ -179,16 +249,35 @@ pub trait FromArgs: Sized {
 
 	/// For testing
 	fn from_vec(vec: Vec<&'static str>) -> Result<Self, Error> {
+		let mut iter = vec.into_iter().map(str::to_owned);
 		Self::from_args(Arguments {
-			holding: None,
-			source: ArgumentsSource::Dyn(Box::new(vec.into_iter().map(str::to_owned))),
+			front: iter.next(),
+			origin: None,
+			source: ArgumentsSource::Dyn(Box::new(iter)),
+			location: None,
+		})
+	}
+
+	/// For testing
+	fn from_iterator(mut iter: impl Iterator<Item = String> + 'static) -> Result<Self, Error> {
+		Self::from_args(Arguments {
+			front: iter.next(),
+			origin: None,
+			source: ArgumentsSource::Dyn(Box::new(iter)),
 			location: None,
 		})
 	}
 
 	fn from_args(mut args: Arguments) -> Result<Self, Error> {
-		let value = Self::from_args_instep(&mut args);
-		match value {
+		fn inner<T: FromArgs>(args: &mut Arguments) -> Result<T, BaseError> {
+			let mut value = T::from_args_instep(args)?;
+			// TODO this might loop. relying on an error below
+			while !args.is_empty() {
+				value.append(args)?;
+			}
+			Ok(value)
+		}
+		match inner::<Self>(&mut args) {
 			Ok(value) => {
 				match args.next() {
 					Some(ValueOrHelp::Value(excess)) => {
@@ -196,7 +285,7 @@ pub trait FromArgs: Sized {
 						Err(Error { base: BaseError::Excess(excess), location: args.location })
 					}
 					Some(ValueOrHelp::Help) => {
-						Err(Error { base: BaseError::Help, location: dbg!(args.location) })
+						Err(Error { base: BaseError::Help, location: args.location })
 					}
 					None => Ok(value),
 				}
@@ -215,26 +304,66 @@ pub trait FromArgs: Sized {
 	}
 }
 
+/// An item that can be partially constructed
 pub trait Formable {
 	type Partial: Partial;
 
-	fn new() -> Self::Partial {
-		<Self::Partial as Partial>::new()
-	}
-
-	fn will_eat(name: &str) -> bool {
-		<Self::Partial as Partial>::will_eat(name)
-	}
+	// fn will_eat(name: &str) -> bool {
+	// 	<Self::Partial as Partial>::will_eat(name)
+	// }
 }
 
+/// A partial construction for a `Formable`
+///
+/// ```rust
+/// use lahl::{Formable, Partial, Arguments};
+///
+/// #[derive(Default)]
+/// struct X { a: usize, b: usize, c: usize }
+///
+/// impl Formable for X { type Partial = X; }
+/// impl Partial for X {
+/// 	type Out = X;
+///
+/// 	fn new() -> Self { Self::default() }
+///
+/// 	fn set_use_arguments_key(&mut self, args: &mut Arguments) -> Result<(), lahl::PartialSetError> {
+/// 		match args.key() {
+/// 			Some("a") => { self.a = todo!(); Ok(()) },
+/// 			_ => todo!(),
+/// 		}
+/// 	}
+///
+/// 	fn finish(self) -> Result<Self::Out, lahl::BaseError> {
+/// 		Ok(self)
+/// 	}
+/// }
+///
+/// let x = <X as Formable>::Partial::new();
+/// // x.set("a", &mut Arguments::from_vec(vec!["21"]));
+/// let x = x.finish().unwrap();
+/// // assert_eq!(x.a, 21);
+/// ```
 pub trait Partial {
 	type Out;
 
-	fn will_eat(name: &str) -> bool;
-
 	fn new() -> Self;
 
-	fn set(&mut self, key: &str, args: &mut Arguments) -> Result<(), PartialSetError>;
+	/// used by positional, may be removed in future
+	fn set(&mut self, key: &str, args: &mut Arguments) -> Result<(), PartialSetError> {
+		// TODO bit awkward
+		match args.front {
+			Some(ref mut front) => {
+				*front = format!("{key}={front}");
+			}
+			None => {
+				args.front = Some(key.to_owned());
+			}
+		};
+		self.set_use_arguments_key(args)
+	}
+
+	fn set_use_arguments_key(&mut self, args: &mut Arguments) -> Result<(), PartialSetError>;
 
 	fn finish(self) -> Result<Self::Out, BaseError>;
 }
@@ -248,14 +377,14 @@ pub enum BaseError {
 	Missing(String),
 	Excess(String),
 	Help,
-	/// From `enum`
+	/// From `enum` (or inner)
 	Unknown(String),
 }
 
 #[derive(Debug, PartialEq)]
 pub enum PartialSetError {
 	Inner(BaseError),
-	Unknown(String),
+	Unknown,
 }
 
 impl From<BaseError> for PartialSetError {
@@ -413,10 +542,40 @@ impl<T: std::str::FromStr> Parseable<T> {
 	}
 }
 
-pub static EMPTY: &str = "";
+impl<T: FromArgs> FromArgs for Vec<T> {
+	fn information() -> Parameter<'static> {
+		// TODO
+		Parameter::Leaf { optional: false, name: None }
+	}
 
-/// checks for things ahead of time
-pub fn check(_parameters: Parameter<'_>) {}
+	fn from_args_instep(args: &mut Arguments) -> Result<Self, BaseError> {
+		let mut members: Vec<T> = Vec::new();
+		parse_keep_going_on_comma(args, &mut members)?;
+		Ok(members)
+	}
+
+	fn elided() -> Result<Self, BaseError> {
+		Ok(Vec::new())
+	}
+
+	fn append(&mut self, args: &mut Arguments) -> Result<(), BaseError> {
+		parse_keep_going_on_comma(args, self)
+	}
+}
+
+fn parse_keep_going_on_comma<T: FromArgs>(
+	args: &mut Arguments,
+	col: &mut Vec<T>,
+) -> Result<(), BaseError> {
+	let value = T::from_args_instep(args)?;
+	col.push(value);
+	while args.next_is(",") {
+		let _arg = args.next_arg::<T>().unwrap();
+		let value = T::from_args_instep(args)?;
+		col.push(value);
+	}
+	Ok(())
+}
 
 impl Error {
 	pub fn print_with_exit_code(self) -> std::process::ExitCode {
